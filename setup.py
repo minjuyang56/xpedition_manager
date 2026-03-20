@@ -3,7 +3,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="xpedition_manager",
-    version="0.2",
+    version="0.5.4",
     packages=find_packages(),
     install_requires=[
         "wheel",

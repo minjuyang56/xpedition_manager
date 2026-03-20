@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xpedition_manager"
+version = "0.5.4"
+description = "A Python package to interact with Xpedition tools"
+authors = [
+    { name = "Minju Yang", email = "minju.yang@siemens.com" }
+]
+requires-python = ">=3.6"
+dependencies = [
+    "wheel",
+    "pywin32",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+]
+
+[project.urls]
+Homepage = "https://github.com/minjuyang56/xpedition_manager"
