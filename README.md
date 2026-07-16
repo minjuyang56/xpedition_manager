@@ -103,4 +103,44 @@ if __name__=="__main__":
     main()
 ```
 
+## Use with Claude Code / AI agents
+
+`xpedition_manager` can turn Xpedition's COM Automation API into an **AI-agent skill** so that Claude Code, Cursor, or Copilot can write correct Xpedition automation for you — with real method signatures and enum constants instead of guesswork.
+
+Under the hood it automates `win32com.client.makepy` for you (you don't need to know what makepy is) and packages the result as a skill.
+
+### Generate a skill (Python)
+```python
+from xpedition_manager import generate_skill
+
+# Claude Code skill folder (SKILL.md + references/)
+generate_skill(output="./skills/xpedition-aom/")
+
+# Also emit a Cursor/Copilot-style markdown doc
+generate_skill(output="./skills/xpedition-aom/", formats=("claude", "markdown"), overwrite=True)
+```
+
+### Generate a skill (command line)
+```bash
+xpedition-skill --output ./skills/xpedition-aom/
+# or
+python -m xpedition_manager --output ./skills/xpedition-aom/
+```
+
+This produces:
+```
+skills/xpedition-aom/
+├── SKILL.md                     # drop into .claude/skills/ (or xpedition-aom.md for Cursor/Copilot)
+└── references/
+    ├── progids.md               # ProgID → CLSID → TypeLib map
+    └── api/
+        ├── MGCPCB_ExpeditionPCBApplication.py           # real makepy bindings
+        ├── MGCPCB_ExpeditionPCBApplication.summary.md   # classes / methods / properties / constants
+        └── ...
+```
+
+**Note:** Bindings are built from the *registered* Xpedition type libraries, so
+the Xpedition application does **not** need to be running or licensed to
+generate a skill — it only needs to be installed on the machine.
+
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xpedition_manager"
-version = "0.5.4"
-description = "A Python package to interact with Xpedition tools"
+version = "0.6.0"
+description = "A Python package to interact with Xpedition tools and make them AI-agent ready"
 authors = [
     { name = "Minju Yang", email = "minju.yang@siemens.com" }
 ]
@@ -18,6 +18,9 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: Microsoft :: Windows",
 ]
+
+[project.scripts]
+xpedition-skill = "xpedition_manager.skill_generator:main"
 
 [project.urls]
 Homepage = "https://github.com/minjuyang56/xpedition_manager"
