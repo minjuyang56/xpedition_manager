@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xpedition_manager"
-version = "0.6.0"
+version = "0.7.0"
 description = "A Python package to interact with Xpedition tools and make them AI-agent ready"
 authors = [
     { name = "Minju Yang", email = "minju.yang@siemens.com" }
