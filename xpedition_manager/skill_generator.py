@@ -43,10 +43,12 @@ or from the command line::
     python -m xpedition_manager.skill_generator --output ./skills/xpedition-aom/
 '''
 
+import json
 import os
 import re
+import sys
 
-from .typelib_introspect import introspect_progid
+from .typelib_introspect import introspect_progid, resolve_typelib
 
 __all__ = ["SkillGenerator", "generate_skill", "KNOWN_PROGIDS", "main"]
 
@@ -65,6 +67,105 @@ KNOWN_PROGIDS = {
 def _safe_name(text):
     """Turn an arbitrary name into a filesystem/identifier-safe token."""
     return re.sub(r"[^0-9A-Za-z]+", "_", text).strip("_")
+
+
+# --------------------------------------------------------------------------- #
+# "install once, stay fresh" plumbing
+#
+# The whole point: a customer runs `xpedition-skill --install` a single time.
+# That writes the skill into ~/.claude/skills/ (which Claude Code auto-loads in
+# *every* project) and registers a SessionStart hook that re-runs generation
+# only when the registered Xpedition version actually changed. Gating is intact
+# -- on a machine without the tool nothing is generated and no API leaks.
+# --------------------------------------------------------------------------- #
+def user_skill_dir(skill_name="xpedition-aom"):
+    """The per-user Claude Code skills location: ``~/.claude/skills/<name>/``."""
+    return os.path.join(os.path.expanduser("~"), ".claude", "skills", skill_name)
+
+
+def _settings_path():
+    return os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+
+
+def _manifest_path(output):
+    return os.path.join(output, "references", ".manifest.json")
+
+
+def _current_versions(progids):
+    """``{progid: "major.minor"}`` for every ProgID resolvable on THIS machine.
+
+    Registry-only and cheap -- no TypeLib load, no method walk -- so it is safe
+    to call on every Claude session start as a staleness probe.
+    """
+    versions = {}
+    for progid in progids:
+        try:
+            _clsid, _guid, major, minor = resolve_typelib(progid)
+        except OSError:
+            continue
+        versions[progid] = f"{major}.{minor}"
+    return versions
+
+
+def _read_manifest(output):
+    try:
+        # utf-8-sig: tolerate a BOM if some editor added one
+        with open(_manifest_path(output), encoding="utf-8-sig") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_manifest(output, versions, skill_name):
+    path = _manifest_path(output)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"skill_name": skill_name, "progids": versions}, handle, indent=2)
+
+
+def register_session_hook(skill_name="xpedition-aom", python=None):
+    """Register (or refresh) a Claude Code SessionStart hook that keeps the
+    installed skill in sync with the machine's Xpedition version.
+
+    Merges into ``~/.claude/settings.json`` without disturbing other hooks, and
+    replaces any previous xpedition_manager hook so re-installing is idempotent.
+
+    Returns ``(ok, detail)`` where ``ok`` is False if an unparseable settings
+    file was left untouched.
+    """
+    python = python or sys.executable
+    command = f'"{python}" -m xpedition_manager --refresh --if-stale --quiet'
+
+    path = _settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    data = {}
+    if os.path.exists(path):
+        try:
+            # utf-8-sig: Claude writes plain UTF-8, but tolerate a stray BOM
+            with open(path, encoding="utf-8-sig") as handle:
+                data = json.load(handle) or {}
+        except ValueError:
+            return False, f"{path} is not valid JSON; left untouched (hook not registered)"
+
+    hooks = data.setdefault("hooks", {})
+    groups = hooks.get("SessionStart", [])
+
+    # strip any prior xpedition_manager hook, then append the current one
+    cleaned = []
+    for group in groups:
+        kept = [h for h in group.get("hooks", [])
+                if "xpedition_manager" not in h.get("command", "")]
+        if kept:
+            new_group = dict(group)
+            new_group["hooks"] = kept
+            cleaned.append(new_group)
+    cleaned.append({"hooks": [{"type": "command", "command": command}]})
+    hooks["SessionStart"] = cleaned
+
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2)
+    return True, path
 
 
 class SkillGenerator:
@@ -117,9 +218,9 @@ class SkillGenerator:
                 f"{output} exists and is not empty. Pass overwrite=True to replace it."
             )
 
-        obj_root = os.path.join(output, "references", "objects")
-        os.makedirs(obj_root, exist_ok=True)
-
+        # Introspect FIRST -- so that on a machine without the tool we raise
+        # before creating any directories and never leave a phantom skill dir
+        # behind (which Claude would otherwise pick up as an empty skill).
         self._log(f"Introspecting {len(self.progids)} ProgID(s) from the registry...")
         models = []
         for logical, progid in self.progids.items():
@@ -140,6 +241,9 @@ class SkillGenerator:
                 "its COM type libraries registered on this machine? The API "
                 "reference can only be generated by an installed tool owner."
             )
+
+        obj_root = os.path.join(output, "references", "objects")
+        os.makedirs(obj_root, exist_ok=True)
 
         files = []
         files.extend(self._write_object_files(models, obj_root))
@@ -355,6 +459,9 @@ def generate_skill(output="./skills/xpedition-aom/", progids=None, formats=("cla
     )
 
 
+_DEFAULT_OUTPUT = "./skills/xpedition-aom/"
+
+
 def main(argv=None):
     """Console entry point: ``xpedition-skill`` / ``python -m ...skill_generator``."""
     import argparse
@@ -364,8 +471,19 @@ def main(argv=None):
         description="Generate an AI-agent skill from the registered Xpedition "
                     "COM type libraries.",
     )
-    parser.add_argument("-o", "--output", default="./skills/xpedition-aom/",
+    parser.add_argument("-o", "--output", default=_DEFAULT_OUTPUT,
                         help="Output directory (default: ./skills/xpedition-aom/)")
+    parser.add_argument("--install", action="store_true",
+                        help="Generate into ~/.claude/skills/ and register an "
+                             "auto-refresh hook so Claude Code sees the API in "
+                             "every project. Run this once after pip install.")
+    parser.add_argument("--refresh", action="store_true",
+                        help="Regenerate the installed skill in ~/.claude/skills/ "
+                             "(this is what the auto-refresh hook runs).")
+    parser.add_argument("--if-stale", dest="if_stale", action="store_true",
+                        help="With --refresh: only regenerate when the registered "
+                             "Xpedition version actually changed. Cheap no-op "
+                             "otherwise, so it is safe to run on every session.")
     parser.add_argument("-f", "--format", dest="formats", action="append",
                         choices=["claude", "markdown", "cursor"],
                         help="Output format(s); repeatable. Default: claude")
@@ -377,15 +495,65 @@ def main(argv=None):
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress progress output")
     args = parser.parse_args(argv)
 
-    result = generate_skill(
-        output=args.output,
-        progids=args.progids,
-        formats=tuple(args.formats or ["claude"]),
-        skill_name=args.name,
-        overwrite=args.overwrite,
-        verbose=not args.quiet,
-    )
-    print(f"Generated {len(result['models'])} library(ies) in {result['output']}")
+    installing = args.install or args.refresh
+    # --install / --refresh target the per-user Claude skills dir unless the
+    # caller explicitly overrode --output.
+    if installing and args.output == _DEFAULT_OUTPUT:
+        output = user_skill_dir(args.name)
+    else:
+        output = os.path.abspath(args.output)
+    overwrite = args.overwrite or installing
+
+    check_progids = list(args.progids) if args.progids else list(KNOWN_PROGIDS.values())
+
+    # Staleness gate: the hook runs `--refresh --if-stale` on every session, so
+    # keep it a fast registry-only probe and bail out when nothing changed.
+    if args.refresh and args.if_stale:
+        current = _current_versions(check_progids)
+        if not current:
+            # tool not installed here -- never break a Claude session over it
+            return 0
+        manifest = _read_manifest(output)
+        if manifest is not None and manifest.get("progids") == current:
+            if not args.quiet:
+                print("[xpedition-skill] up to date; nothing to regenerate")
+            return 0
+
+    try:
+        result = generate_skill(
+            output=output,
+            progids=args.progids,
+            formats=tuple(args.formats or ["claude"]),
+            skill_name=args.name,
+            overwrite=overwrite,
+            verbose=not args.quiet,
+        )
+    except (RuntimeError, OSError) as exc:
+        message = (f"No Xpedition type libraries are registered on this machine, "
+                   f"so no API reference was generated ({exc}).")
+        if args.refresh:
+            # invoked by the hook -- stay silent-ish and never fail the session
+            if not args.quiet:
+                print(f"[xpedition-skill] {message}")
+            return 0
+        print(f"[xpedition-skill] {message}")
+        return 1
+
+    # record the versions we generated from, for the next staleness check
+    versions = {model.progid: model.version for model in result["models"]}
+    _write_manifest(output, versions, args.name)
+
+    if args.install:
+        ok, detail = register_session_hook(args.name)
+        print(f"\n[xpedition-skill] Installed skill for {len(result['models'])} "
+              f"library(ies) -> {output}")
+        print("[xpedition-skill] Claude Code will now auto-load it in every project.")
+        if ok:
+            print(f"[xpedition-skill] Auto-refresh hook registered in {detail}")
+        else:
+            print(f"[xpedition-skill] Note: {detail}")
+    else:
+        print(f"Generated {len(result['models'])} library(ies) in {result['output']}")
     return 0
 
 

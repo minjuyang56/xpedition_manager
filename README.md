@@ -111,6 +111,23 @@ Under the hood it reads the **registered** Xpedition type libraries directly (vi
 
 **Only a tool owner can generate it.** The type library resolves only where Xpedition is actually installed (registered in the Windows registry). Anyone can `pip install` this open-source package, but the API reference can only be produced on a machine with the tool — so `pip install` alone never exposes the API.
 
+### Quick start — one line, then Claude just knows the API
+
+```bash
+pip install xpedition-manager
+xpedition-skill --install
+```
+
+`--install` does everything a customer needs:
+
+1. Reads this machine's **registered** Xpedition type libraries (nothing happens on a machine without the tool — gating is automatic).
+2. Writes the skill into `~/.claude/skills/xpedition-aom/`, which **Claude Code auto-loads in every project** — so from any folder, Claude already knows the exact methods, properties, and enums.
+3. Registers a `SessionStart` hook so the reference **stays in sync** with the installed Xpedition version: on every session it does a cheap registry version-check and only regenerates when you've upgraded Xpedition (otherwise it is an instant no-op).
+
+That is the whole setup. Open Claude Code in any project and ask it to automate Xpedition — it writes correct code against your installed version with no further steps.
+
+> The hook command is `python -m xpedition_manager --refresh --if-stale --quiet`; it is version-guarded, and on a machine where Xpedition is absent it exits quietly without touching your session.
+
 ### Generate a skill (Python)
 ```python
 from xpedition_manager import generate_skill
@@ -124,6 +141,10 @@ generate_skill(output="./skills/xpedition-aom/", formats=("claude", "markdown"),
 
 ### Generate a skill (command line)
 ```bash
+# Recommended: install into ~/.claude/skills/ + auto-refresh hook (see above)
+xpedition-skill --install
+
+# Or generate into a specific project folder instead
 xpedition-skill --output ./skills/xpedition-aom/
 # or
 python -m xpedition_manager --output ./skills/xpedition-aom/
