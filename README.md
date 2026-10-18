@@ -105,6 +105,8 @@ if __name__=="__main__":
 
 ## Use with Claude Code / AI agents
 
+![How the AI guide is built](docs/images/ai-guide-overview.png)
+
 `xpedition_manager` can turn Xpedition's COM Automation API into an **AI-agent skill** so that Claude Code, Cursor, or Copilot can write correct Xpedition automation for you — with real method signatures and enum constants instead of guesswork.
 
 Under the hood it reads the **registered** Xpedition type libraries directly (via `ITypeInfo`) and renders every object, method, property, and enum into a searchable skill. No hand-written docs, no regex — the signatures are exact for the version installed on your machine.
