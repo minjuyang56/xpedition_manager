@@ -105,9 +105,30 @@ if __name__=="__main__":
 
 ## Use with Claude Code / AI agents
 
+![How the AI guide is built](docs/images/ai-guide-overview.png)
+
 `xpedition_manager` can turn Xpedition's COM Automation API into an **AI-agent skill** so that Claude Code, Cursor, or Copilot can write correct Xpedition automation for you — with real method signatures and enum constants instead of guesswork.
 
-Under the hood it automates `win32com.client.makepy` for you (you don't need to know what makepy is) and packages the result as a skill.
+Under the hood it reads the **registered** Xpedition type libraries directly (via `ITypeInfo`) and renders every object, method, property, and enum into a searchable skill. No hand-written docs, no regex — the signatures are exact for the version installed on your machine.
+
+**Only a tool owner can generate it.** The type library resolves only where Xpedition is actually installed (registered in the Windows registry). Anyone can `pip install` this open-source package, but the API reference can only be produced on a machine with the tool — so `pip install` alone never exposes the API.
+
+### Quick start — one line, then Claude just knows the API
+
+```bash
+pip install xpedition-manager
+xpedition-skill --install
+```
+
+`--install` does everything a customer needs:
+
+1. Reads this machine's **registered** Xpedition type libraries (nothing happens on a machine without the tool — gating is automatic).
+2. Writes the skill into `~/.claude/skills/xpedition-aom/`, which **Claude Code auto-loads in every project** — so from any folder, Claude already knows the exact methods, properties, and enums.
+3. Registers a `SessionStart` hook so the reference **stays in sync** with the installed Xpedition version: on every session it does a cheap registry version-check and only regenerates when you've upgraded Xpedition (otherwise it is an instant no-op).
+
+That is the whole setup. Open Claude Code in any project and ask it to automate Xpedition — it writes correct code against your installed version with no further steps.
+
+> The hook command is `python -m xpedition_manager --refresh --if-stale --quiet`; it is version-guarded, and on a machine where Xpedition is absent it exits quietly without touching your session.
 
 ### Generate a skill (Python)
 ```python
@@ -122,6 +143,10 @@ generate_skill(output="./skills/xpedition-aom/", formats=("claude", "markdown"),
 
 ### Generate a skill (command line)
 ```bash
+# Recommended: install into ~/.claude/skills/ + auto-refresh hook (see above)
+xpedition-skill --install
+
+# Or generate into a specific project folder instead
 xpedition-skill --output ./skills/xpedition-aom/
 # or
 python -m xpedition_manager --output ./skills/xpedition-aom/
@@ -130,17 +155,26 @@ python -m xpedition_manager --output ./skills/xpedition-aom/
 This produces:
 ```
 skills/xpedition-aom/
-├── SKILL.md                     # drop into .claude/skills/ (or xpedition-aom.md for Cursor/Copilot)
+├── SKILL.md                        # entry point + how to search (drop into .claude/skills/)
 └── references/
-    ├── progids.md               # ProgID → CLSID → TypeLib map
-    └── api/
-        ├── MGCPCB_ExpeditionPCBApplication.py           # real makepy bindings
-        ├── MGCPCB_ExpeditionPCBApplication.summary.md   # classes / methods / properties / constants
-        └── ...
+    ├── progids.md                  # ProgID → TypeLib map with object/method/enum counts
+    ├── api-index.tsv               # ONE grep-able line per symbol: symbol⇥kind⇥signature⇥ref
+    └── objects/
+        └── <progid>/
+            ├── IMGCPCBDocument.md   # per-object: full method signatures + properties
+            ├── ...
+            └── enums.md             # that library's enum constants and values
 ```
 
-**Note:** Bindings are built from the *registered* Xpedition type libraries, so
-the Xpedition application does **not** need to be running or licensed to
-generate a skill — it only needs to be installed on the machine.
+**How an agent uses it:** the full surface is thousands of methods, so it is
+*indexed for search* rather than dumped inline. The agent greps
+`references/api-index.tsv` once to locate a symbol (e.g. `GetNets`,
+`CurrentUnit`) and get its exact signature, then opens only the one
+`references/objects/<progid>/<Object>.md` file it needs. The whole reference is
+a few MB of text but costs almost nothing to search.
+
+**Note:** The API is read from the *registered* type libraries, so Xpedition
+does **not** need to be running or licensed to generate a skill — it only needs
+to be installed on the machine.
 
 
